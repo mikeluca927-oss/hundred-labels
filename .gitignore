@@ -1,0 +1,7 @@
+__pycache__/
+node_modules/
+out/
+*.png
+*.jpg
+*.webp
+*.p12

@@ -1,0 +1,54 @@
+[
+{
+"file": "v2-form-vanilla",
+"id": "FORM",
+"cat": "PROTEIN",
+"tag": "your post-class shake",
+"badges": [
+"22 G PROTEIN",
+"NO ARTIFICIAL SWEETENERS"
+],
+"bg": "#FBEFD6",
+"bg2": "#F6DDB0",
+"glow": "#FFF9EE",
+"ill": [
+"vanilla",
+"vanilla",
+"pearl"
+],
+"front": [
+0.3,
+0.7
+],
+"w": 15.25,
+"h": 3.75,
+"lw": 5,
+"lh": 2.5
+},
+{
+"file": "v2-form-chocolate",
+"id": "FORM",
+"cat": "PROTEIN",
+"tag": "your post-class shake",
+"badges": [
+"22 G PROTEIN",
+"NO ARTIFICIAL SWEETENERS"
+],
+"bg": "#F4D3CB",
+"bg2": "#E7B5A8",
+"glow": "#FFF1EC",
+"ill": [
+"cacao",
+"pearl",
+"cacao"
+],
+"front": [
+0.3,
+0.7
+],
+"w": 15.25,
+"h": 3.75,
+"lw": 5,
+"lh": 2.5
+}
+]
