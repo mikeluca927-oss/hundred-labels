@@ -1,11 +1,11 @@
-import asyncio,sys,json,math,random
+import argparse,asyncio,json,math,os,random,shutil
+from pathlib import Path
 from playwright.async_api import async_playwright
-F='file:///home/claude/labels/node_modules/@fontsource/'
-CSS=f"""@font-face{{font-family:IS;src:url({F}instrument-serif/files/instrument-serif-latin-400-normal.woff2)}}
-@font-face{{font-family:IS;font-style:italic;src:url({F}instrument-serif/files/instrument-serif-latin-400-italic.woff2)}}
-@font-face{{font-family:MR;font-weight:500;src:url({F}manrope/files/manrope-latin-500-normal.woff2)}}
-@font-face{{font-family:MR;font-weight:700;src:url({F}manrope/files/manrope-latin-700-normal.woff2)}}
-@font-face{{font-family:MR;font-weight:800;src:url({F}manrope/files/manrope-latin-800-normal.woff2)}}
+ROOT = Path(__file__).resolve().parent
+F = (ROOT / 'fonts').as_uri() + '/'
+CSS=f"""@font-face{{font-family:IS;src:url({F}InstrumentSerif-Regular.ttf)}}
+@font-face{{font-family:IS;font-style:italic;src:url({F}InstrumentSerif-Italic.ttf)}}
+@font-face{{font-family:MR;font-weight:200 800;src:url({F}Manrope.ttf)}}
 *{{margin:0;box-sizing:border-box}}html,body{{background:transparent}}"""
 MARK='<svg viewBox="0 0 120 120" style="width:{s}px;height:{s}px;flex:none"><circle cx="60" cy="60" r="60" fill="{disc}"/><rect x="34" y="28" width="14" height="64" rx="7" fill="#3A221D"/><rect x="72" y="28" width="14" height="64" rx="7" fill="#3A221D"/><rect x="40" y="57" width="40" height="6" rx="3" fill="#3A221D"/><circle cx="60" cy="40" r="5" fill="#C8202F"/></svg>'
 # ---- illustrations (100x100) ----
@@ -64,20 +64,68 @@ def lockup(p,W,H):
   <div style="font:700 {int(56*k)}px/1 MR;letter-spacing:.38em;padding-left:.38em">{p['cat']}</div>
   <div style="font:italic {int(96*k)}px/1.05 IS;margin:{int(24*k)}px 0 {int(26*k)}px;color:{p.get('accent','#C8202F')}">{p['tag']}</div>
   <div>{badges}</div></div>"""
+async def render_page(page, html, width, height, destination, transparent=False):
+  await page.set_viewport_size({'width': width, 'height': height})
+  await page.set_content(f"<style>{CSS}</style>" + html)
+  await page.evaluate("""async () => {
+    await Promise.all([
+      document.fonts.load('104px IS'),
+      document.fonts.load('italic 96px IS'),
+      document.fonts.load('800 340px MR')
+    ]);
+    await document.fonts.ready;
+    if ([...document.fonts].some(font => font.status === 'error')) {
+      throw new Error('A brand font failed to load');
+    }
+  }""")
+  await page.screenshot(path=str(destination), omit_background=transparent)
+
 async def main():
-  P=json.load(open(sys.argv[1]));only=sys.argv[2:] 
+  parser = argparse.ArgumentParser(description='Render existing Hundred label artwork.')
+  parser.add_argument('config', type=Path)
+  parser.add_argument('products', nargs='*', help='Optional config file keys to render')
+  parser.add_argument('--output', type=Path, default=ROOT / 'out')
+  parser.add_argument('--dpi', type=int, help='Override config DPI (default 600)')
+  args = parser.parse_args()
+  products = json.loads(args.config.read_text())
+  if args.products:
+    unknown = set(args.products) - {p['file'] for p in products}
+    if unknown:
+      parser.error('Unknown product keys: ' + ', '.join(sorted(unknown)))
+    products = [p for p in products if p['file'] in args.products]
+  if args.dpi is not None and args.dpi < 72:
+    parser.error('--dpi must be at least 72')
+  for name in ('InstrumentSerif-Regular.ttf', 'InstrumentSerif-Italic.ttf', 'Manrope.ttf'):
+    if not (ROOT / 'fonts' / name).is_file():
+      raise FileNotFoundError(f'Missing brand font: {ROOT / "fonts" / name}')
+  # Validate all illustration keys before rendering any files.
+  for product in products:
+    missing = set(product['ill']) - I.keys()
+    if missing:
+      raise ValueError(f"{product['file']}: missing illustrations {sorted(missing)}. Use run_spark.py for SPARK and trio configs.")
+  args.output.mkdir(parents=True, exist_ok=True)
+  executable = os.environ.get('HUNDRED_CHROMIUM') or shutil.which('google-chrome') or shutil.which('chromium')
+  launch = {'executable_path': executable} if executable else {}
+  manifest = []
   async with async_playwright() as pw:
-    b=await pw.chromium.launch(executable_path='/usr/bin/google-chrome')
-    for p in P:
-      if only and p['file'] not in only: continue
-      d=p.get('dpi',600);W,H=int(p['w']*d),int(p['h']*d)
-      pg=await b.new_page(viewport={'width':W,'height':H});await pg.goto('file:///home/claude/labels/out/')
-      await pg.set_content(f"<style>{CSS}</style>"+bg(p,W,H));await pg.wait_for_timeout(200)
-      await pg.screenshot(path=f"out/{p['file']}-bg.png")
-      lw=int(p['lw']*d);lh=int(p['lh']*d)
-      await pg.set_viewport_size({'width':lw,'height':lh})
-      await pg.set_content(f"<style>{CSS}</style>"+lockup(p,lw,lh));await pg.wait_for_timeout(300);await pg.evaluate("Promise.all([...document.fonts].map(f=>f.load()))");await pg.wait_for_timeout(200)
-      await pg.screenshot(path=f"out/{p['file']}-front.png",omit_background=True)
-      await pg.close()
-    await b.close()
-if __name__=="__main__": asyncio.run(main())
+    browser = await pw.chromium.launch(**launch)
+    try:
+      page = await browser.new_page()
+      # Local navigation lets Chromium load the bundled brand fonts.
+      await page.goto((ROOT / 'fonts').as_uri() + '/')
+      for product in products:
+        dpi = args.dpi or product.get('dpi', 600)
+        width, height = round(product['w'] * dpi), round(product['h'] * dpi)
+        front_width, front_height = round(product['lw'] * dpi), round(product['lh'] * dpi)
+        prefix = product['file']
+        await render_page(page, bg(product, width, height), width, height, args.output / f'{prefix}-bg.png')
+        await render_page(page, lockup(product, front_width, front_height), front_width, front_height, args.output / f'{prefix}-front.png', True)
+        manifest.append({'product': prefix, 'dpi': dpi, 'background': {'file': f'{prefix}-bg.png', 'pixels': [width, height], 'inches': [product['w'], product['h']]}, 'front': {'file': f'{prefix}-front.png', 'pixels': [front_width, front_height], 'inches': [product['lw'], product['lh']]}})
+      await page.close()
+    finally:
+      await browser.close()
+  (args.output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+  print(f'Rendered {len(manifest)} label pairs to {args.output}')
+
+if __name__ == '__main__':
+  asyncio.run(main())
